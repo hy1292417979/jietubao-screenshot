@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(kaifa15 LANGUAGES CXX)
+add_executable(kaifa15 WIN32 main.cpp resource.rc 截图宝.ico)
+set_target_properties(kaifa15 PROPERTIES OUTPUT_NAME "截图宝")
+target_compile_features(kaifa15 PRIVATE cxx_std_17)
+target_compile_options(kaifa15 PRIVATE -Os -ffunction-sections -fdata-sections)
+target_link_options(kaifa15 PRIVATE -s -static -static-libgcc -static-libstdc++ -Wl,--gc-sections)
+target_link_libraries(kaifa15 PRIVATE user32 gdi32 shell32 advapi32 ole32 comctl32 msimg32 gdiplus)

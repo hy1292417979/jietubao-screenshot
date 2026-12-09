@@ -1,0 +1,10 @@
+# Deny by default: preserve only reviewed product source, never local files, builds or user data.
+*
+!/CMakeLists.txt
+!/main.cpp
+!/resource.rc
+!/截图宝.ico
+!/README.md
+!/build-llvm.ps1
+!/.gitignore
+!/.gitattributes
