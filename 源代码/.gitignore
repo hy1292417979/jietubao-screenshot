@@ -8,3 +8,6 @@
 !/build-llvm.ps1
 !/.gitignore
 !/.gitattributes
+!/assets/
+!/assets/logo/
+!/assets/logo/*
