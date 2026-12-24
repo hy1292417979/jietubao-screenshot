@@ -1,0 +1,19 @@
+{
+  "project": "截图宝源码",
+  "version": "v1.0.2",
+  "approved_at": "2026-12-24 15:44:45",
+  "user_approved": true,
+  "notes": "双模式快捷键（Alt+A 图片模式兼容远程微信；Alt+Shift+A / Shift 松开文件模式兼容本机与远程文件夹）及托盘右键上次截图图片/文件互转，用户实测后批准发行",
+  "files": [
+    {
+      "file": "截图宝.exe",
+      "bytes": 350720,
+      "sha256": "48df684137b5db9be412d437a93edbb9cd7e413f2610634c6a0a3981304f8efb"
+    },
+    {
+      "file": "README.md",
+      "bytes": 2496,
+      "sha256": "78b3ea424a41f3de91103a78145c95e1545b3d1504e1da0bc473974937b55503"
+    }
+  ]
+}
