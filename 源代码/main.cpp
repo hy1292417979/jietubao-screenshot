@@ -24,6 +24,7 @@ constexpr int ID_HOTKEY = 1001;
 constexpr int ID_TRAY_CAPTURE = 3001;
 constexpr int ID_TRAY_SETTINGS = 3002;
 constexpr int ID_TRAY_EXIT = 3003;
+constexpr int ID_TRAY_COPY_FILE = 3004;
 constexpr int ID_SETTINGS_SAVE = 4001;
 constexpr int ID_SETTINGS_CANCEL = 4002;
 constexpr int ID_SETTINGS_ALT = 4101;
@@ -34,6 +35,7 @@ constexpr int ID_SETTINGS_KEY = 4105;
 constexpr int ID_SETTINGS_STARTUP = 4106;
 constexpr int ID_SETTINGS_FLOAT = 4107;
 constexpr int ID_SETTINGS_FORMAT = 4108;
+constexpr int ID_SETTINGS_COPY_FILE = 4109;
 constexpr int IDI_APP_ICON = 2;
 
 enum ImageFormat { FMT_PNG = 0, FMT_JPG = 1, FMT_BMP = 2 };
@@ -51,7 +53,7 @@ const KeyItem kKeys[] = {
     {L"F11", VK_F11}, {L"F12", VK_F12}
 };
 
-struct AppSettings { UINT modifiers = MOD_ALT; UINT vk = 'A'; bool startup = false; bool floating = false; int imageFormat = FMT_PNG; };
+struct AppSettings { UINT modifiers = MOD_ALT; UINT vk = 'A'; bool startup = false; bool floating = false; int imageFormat = FMT_PNG; bool copyFile = false; };
 
 HINSTANCE g_instance = nullptr;
 HWND g_mainWindow = nullptr;
@@ -89,6 +91,7 @@ void LoadSettings() {
     g_settings.startup = GetPrivateProfileIntW(L"general", L"startup", 0, path.c_str()) != 0;
     g_settings.floating = GetPrivateProfileIntW(L"general", L"floating", 0, path.c_str()) != 0;
     g_settings.imageFormat = GetPrivateProfileIntW(L"general", L"format", FMT_PNG, path.c_str());
+    g_settings.copyFile = GetPrivateProfileIntW(L"general", L"copy_file", 0, path.c_str()) != 0;
     if (g_settings.imageFormat < FMT_PNG || g_settings.imageFormat > FMT_BMP) g_settings.imageFormat = FMT_PNG;
     if ((g_settings.modifiers & (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN)) == 0) g_settings.modifiers = MOD_ALT;
     if (g_settings.vk == 0) g_settings.vk = 'A';
@@ -104,6 +107,7 @@ void SaveSettings() {
     WritePrivateProfileStringW(L"general", L"floating", g_settings.floating ? L"1" : L"0", path.c_str());
     wsprintfW(value, L"%d", g_settings.imageFormat);
     WritePrivateProfileStringW(L"general", L"format", value, path.c_str());
+    WritePrivateProfileStringW(L"general", L"copy_file", g_settings.copyFile ? L"1" : L"0", path.c_str());
 }
 std::wstring ExecutablePath() {
     wchar_t path[MAX_PATH]{};
@@ -161,6 +165,7 @@ void ShowTrayMenu() {
     HMENU menu = CreatePopupMenu(); if (!menu) return;
     std::wstring captureText = L"截图  " + ShortcutText(g_settings);
     AppendMenuW(menu, MF_STRING, ID_TRAY_CAPTURE, captureText.c_str());
+    AppendMenuW(menu, MF_STRING | (g_settings.copyFile ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_COPY_FILE, L"同时复制为文件（贴文件夹）");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS, L"设置");
     AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"退出");
@@ -168,6 +173,11 @@ void ShowTrayMenu() {
     UINT result = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, g_mainWindow, nullptr);
     PostMessageW(g_mainWindow, WM_NULL, 0, 0); DestroyMenu(menu);
     if (result == ID_TRAY_CAPTURE) PostMessageW(g_mainWindow, WM_HOTKEY, ID_HOTKEY, 0);
+    else if (result == ID_TRAY_COPY_FILE) {
+        g_settings.copyFile = !g_settings.copyFile;
+        SaveSettings();
+        ShowTrayTip(kAppName, g_settings.copyFile ? L"已开启同时复制文件（适合粘贴到文件夹）" : L"已切回纯图片模式（兼容远程微信/QQ对话框粘贴）");
+    }
     else if (result == ID_TRAY_SETTINGS) PostMessageW(g_mainWindow, WM_COMMAND, ID_TRAY_SETTINGS, 0);
     else if (result == ID_TRAY_EXIT) PostMessageW(g_mainWindow, WM_CLOSE, 0, 0);
 }
@@ -179,6 +189,63 @@ HBITMAP CaptureVirtualScreen() {
     HBITMAP bitmap = CreateCompatibleBitmap(screen, g_virtualW, g_virtualH);
     if (bitmap) { HGDIOBJ old = SelectObject(memory, bitmap); BitBlt(memory, 0, 0, g_virtualW, g_virtualH, screen, g_virtualX, g_virtualY, SRCCOPY | CAPTUREBLT); SelectObject(memory, old); }
     DeleteDC(memory); ReleaseDC(nullptr, screen); return bitmap;
+}
+
+HGLOBAL CreateDibClipboardData(HDC dc, HBITMAP bitmap, int width, int height) {
+    // 使用 24-bit BI_RGB（每行 4 字节对齐），避免 32-bit 截屏 Alpha 字节全为 0 导致远程端/微信识别为透明或无效图。
+    const SIZE_T stride = (static_cast<SIZE_T>(width) * 3 + 3) & ~static_cast<SIZE_T>(3);
+    const SIZE_T imageBytes = stride * static_cast<SIZE_T>(height);
+    BITMAPINFOHEADER header{};
+    header.biSize = sizeof(header);
+    header.biWidth = width;
+    header.biHeight = height;
+    header.biPlanes = 1;
+    header.biBitCount = 24;
+    header.biCompression = BI_RGB;
+    header.biSizeImage = static_cast<DWORD>(imageBytes);
+    const SIZE_T totalBytes = sizeof(header) + imageBytes;
+    HGLOBAL data = GlobalAlloc(GHND, totalBytes);
+    if (!data) return nullptr;
+    auto* bytes = static_cast<BYTE*>(GlobalLock(data));
+    if (!bytes) { GlobalFree(data); return nullptr; }
+    CopyMemory(bytes, &header, sizeof(header));
+    BITMAPINFO info{};
+    info.bmiHeader = header;
+    const int copiedLines = GetDIBits(dc, bitmap, 0, height, bytes + sizeof(header), &info, DIB_RGB_COLORS);
+    GlobalUnlock(data);
+    if (copiedLines != height) { GlobalFree(data); return nullptr; }
+    return data;
+}
+
+HGLOBAL CreatePngClipboardData(HBITMAP bitmap, const CLSID& pngClsid) {
+    IStream* stream = nullptr;
+    if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || !stream) return nullptr;
+    Gdiplus::Bitmap* bmp = Gdiplus::Bitmap::FromHBITMAP(bitmap, nullptr);
+    HGLOBAL out = nullptr;
+    if (bmp) {
+        if (bmp->Save(stream, &pngClsid, nullptr) == Gdiplus::Ok) {
+            HGLOBAL streamMem = nullptr;
+            if (SUCCEEDED(GetHGlobalFromStream(stream, &streamMem)) && streamMem) {
+                STATSTG stat{};
+                if (SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME)) && stat.cbSize.QuadPart > 0) {
+                    const SIZE_T sz = static_cast<SIZE_T>(stat.cbSize.QuadPart);
+                    void* src = GlobalLock(streamMem);
+                    if (src) {
+                        out = GlobalAlloc(GHND, sz);
+                        if (out) {
+                            void* dst = GlobalLock(out);
+                            if (dst) { CopyMemory(dst, src, sz); GlobalUnlock(out); }
+                            else { GlobalFree(out); out = nullptr; }
+                        }
+                        GlobalUnlock(streamMem);
+                    }
+                }
+            }
+        }
+        delete bmp;
+    }
+    stream->Release();
+    return out;
 }
 
 bool PutSelectionOnClipboard(const RECT& screenRect) {
@@ -207,6 +274,8 @@ bool PutSelectionOnClipboard(const RECT& screenRect) {
     std::wstring imagePath = fileName;
 
     bool fileSaved = false;
+    CLSID pngClsid{};
+    bool hasPngClsid = false;
     {
         UINT num = 0, size = 0;
         Gdiplus::GetImageEncodersSize(&num, &size);
@@ -217,10 +286,13 @@ bool PutSelectionOnClipboard(const RECT& screenRect) {
                 CLSID clsid{};
                 bool found = false;
                 for (UINT i = 0; i < num; ++i) {
+                    if (wcscmp(encoders[i].MimeType, L"image/png") == 0) {
+                        pngClsid = encoders[i].Clsid;
+                        hasPngClsid = true;
+                    }
                     if (wcscmp(encoders[i].MimeType, mime) == 0) {
                         clsid = encoders[i].Clsid;
                         found = true;
-                        break;
                     }
                 }
                 if (found) {
@@ -234,14 +306,32 @@ bool PutSelectionOnClipboard(const RECT& screenRect) {
         }
     }
 
+    HGLOBAL dibData = CreateDibClipboardData(screen, cropBitmap, width, height);
+    HGLOBAL pngData = hasPngClsid ? CreatePngClipboardData(cropBitmap, pngClsid) : nullptr;
+    const UINT cfPng = RegisterClipboardFormatW(L"PNG");
     bool success = false;
-    if (OpenClipboard(g_mainWindow)) {
+    bool clipboardOpened = false;
+    for (int attempt = 0; attempt < 3 && !clipboardOpened; ++attempt) {
+        clipboardOpened = OpenClipboard(g_mainWindow) != FALSE;
+        if (!clipboardOpened) Sleep(30);
+    }
+    if (clipboardOpened) {
         EmptyClipboard();
+        if (dibData) {
+            if (!SetClipboardData(CF_DIB, dibData)) GlobalFree(dibData);
+            else { dibData = nullptr; success = true; }
+        }
+        if (pngData && cfPng) {
+            if (!SetClipboardData(cfPng, pngData)) GlobalFree(pngData);
+            else { pngData = nullptr; success = true; }
+        }
         if (SetClipboardData(CF_BITMAP, cropBitmap)) {
             cropBitmap = nullptr;
             success = true;
         }
-        if (fileSaved) {
+        // 默认不写入 CF_HDROP：RDP / 虚拟机剪贴板重定向在发现 CF_HDROP 时会优先走文件流，
+        // 导致远程微信等聊天对话框无法按图片粘贴。仅在用户勾选“同时复制为文件”时写入。
+        if (g_settings.copyFile && fileSaved) {
             const SIZE_T pathBytes = (imagePath.size() + 1) * sizeof(wchar_t);
             HGLOBAL dropData = GlobalAlloc(GHND, sizeof(DROPFILES) + pathBytes + sizeof(wchar_t));
             if (dropData) {
@@ -259,6 +349,8 @@ bool PutSelectionOnClipboard(const RECT& screenRect) {
         }
         CloseClipboard();
     }
+    if (dibData) GlobalFree(dibData);
+    if (pngData) GlobalFree(pngData);
     if (cropBitmap) DeleteObject(cropBitmap);
     DeleteDC(crop); SelectObject(src, oldSrc); DeleteDC(src); ReleaseDC(nullptr, screen);
     return success;
@@ -397,9 +489,10 @@ void CreateSettingsControls(HWND hwnd) {
     SendMessageW(fmtCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"JPG"));
     SendMessageW(fmtCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"BMP"));
     SendMessageW(fmtCombo, CB_SETCURSEL, g_settings.imageFormat, 0);
-    label(L"托盘左键或浮窗左键可直接截图，右键打开设置。", 22, 226, 360, 22);
-    HWND save = CreateWindowW(L"BUTTON", L"保存", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 218, 256, 82, 30, hwnd, reinterpret_cast<HMENU>(ID_SETTINGS_SAVE), g_instance, nullptr); SetControlFont(save);
-    HWND cancel = CreateWindowW(L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE, 308, 256, 82, 30, hwnd, reinterpret_cast<HMENU>(ID_SETTINGS_CANCEL), g_instance, nullptr); SetControlFont(cancel);
+    HWND copyFileChk = CreateWindowW(L"BUTTON", L"同时复制为文件（贴文件夹用；开启可能影响远程微信粘贴）", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 22, 224, 380, 24, hwnd, reinterpret_cast<HMENU>(ID_SETTINGS_COPY_FILE), g_instance, nullptr); SetControlFont(copyFileChk); SendMessageW(copyFileChk, BM_SETCHECK, g_settings.copyFile ? BST_CHECKED : BST_UNCHECKED, 0);
+    label(L"托盘左键或浮窗左键可直接截图，右键打开设置。", 22, 254, 360, 22);
+    HWND save = CreateWindowW(L"BUTTON", L"保存", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 218, 284, 82, 30, hwnd, reinterpret_cast<HMENU>(ID_SETTINGS_SAVE), g_instance, nullptr); SetControlFont(save);
+    HWND cancel = CreateWindowW(L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE, 308, 284, 82, 30, hwnd, reinterpret_cast<HMENU>(ID_SETTINGS_CANCEL), g_instance, nullptr); SetControlFont(cancel);
 }
 
 void OpenSettings() {
@@ -420,6 +513,7 @@ void OpenSettings() {
                 next.floating = SendDlgItemMessageW(hwnd, ID_SETTINGS_FLOAT, BM_GETCHECK, 0, 0) == BST_CHECKED;
                 int fmtSel = static_cast<int>(SendDlgItemMessageW(hwnd, ID_SETTINGS_FORMAT, CB_GETCURSEL, 0, 0));
                 if (fmtSel >= FMT_PNG && fmtSel <= FMT_BMP) next.imageFormat = fmtSel;
+                next.copyFile = SendDlgItemMessageW(hwnd, ID_SETTINGS_COPY_FILE, BM_GETCHECK, 0, 0) == BST_CHECKED;
                 if (next.modifiers == 0) { MessageBoxW(hwnd, L"请至少选择一个修饰键。", kAppName, MB_OK | MB_ICONINFORMATION); return 0; }
                 UnregisterHotKey(g_mainWindow, ID_HOTKEY);
                 if (!RegisterHotKey(g_mainWindow, ID_HOTKEY, next.modifiers, next.vk)) { RegisterHotKey(g_mainWindow, ID_HOTKEY, g_settings.modifiers, g_settings.vk); MessageBoxW(hwnd, L"快捷键注册失败，可能已被其他软件占用。", kAppName, MB_OK | MB_ICONWARNING); return 0; }
@@ -432,7 +526,7 @@ void OpenSettings() {
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     };
     wc.hInstance = g_instance; wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)); wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1); wc.lpszClassName = L"kaifa15_settings_class"; RegisterClassW(&wc);
-    g_settingsWindow = CreateWindowExW(WS_EX_DLGMODALFRAME, wc.lpszClassName, L"截图宝 设置", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 430, 335, g_mainWindow, nullptr, g_instance, nullptr);
+    g_settingsWindow = CreateWindowExW(WS_EX_DLGMODALFRAME, wc.lpszClassName, L"截图宝 设置", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 430, 365, g_mainWindow, nullptr, g_instance, nullptr);
     if (g_settingsWindow) { EnableWindow(g_mainWindow, FALSE); ShowWindow(g_settingsWindow, SW_SHOW); UpdateWindow(g_settingsWindow); }
 }
 
