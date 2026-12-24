@@ -1,0 +1,19 @@
+{
+  "project": "截图宝源码",
+  "version": "v1.0.3",
+  "approved_at": "2026-12-24 15:53:00",
+  "user_approved": true,
+  "notes": "更换官方紫粉渐变取景框新 Logo（#7C3AED -> #EC4899，7 帧 16~256 清晰度），EXE 与托盘图标同步更新，保留 v1.0.2 双模式远程粘贴功能",
+  "files": [
+    {
+      "file": "截图宝.exe",
+      "bytes": 410624,
+      "sha256": "d7041539dcb2ea6c6afc120038cc0b9318be809cddcb872c0818a0913fb13380"
+    },
+    {
+      "file": "README.md",
+      "bytes": 2540,
+      "sha256": "31631ce2149ad59e19ba819e172f00822d91fceadd510af78dca53011e2cea49"
+    }
+  ]
+}

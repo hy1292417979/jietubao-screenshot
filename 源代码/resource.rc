@@ -3,8 +3,8 @@
 2 ICON "截图宝.ico"
 
 1 VERSIONINFO
-FILEVERSION 1,0,2,0
-PRODUCTVERSION 1,0,2,0
+FILEVERSION 1,0,3,0
+PRODUCTVERSION 1,0,3,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -17,11 +17,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "截图宝"
       VALUE "FileDescription", "轻量截图工具"
-      VALUE "FileVersion", "1.0.2.0"
+      VALUE "FileVersion", "1.0.3.0"
       VALUE "InternalName", "截图宝"
       VALUE "OriginalFilename", "截图宝.exe"
       VALUE "ProductName", "截图宝"
-      VALUE "ProductVersion", "1.0.2.0"
+      VALUE "ProductVersion", "1.0.3.0"
     END
   END
   BLOCK "VarFileInfo"
